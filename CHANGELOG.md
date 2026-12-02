@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10.1 (2026-12-02)
+
+### Notes
+
+* The provider is unchanged from 1.10.0. This release is the first one built, signed and published by the new release pipeline. The GitHub repository now only carries the docs and release assets the Terraform Registry reads.
+
 ## [1.10.0](https://github.com/pubg/terraform-provider-jenkins/compare/v1.9.0...v1.10.0) (2026-12-02)
 
 ### Features
