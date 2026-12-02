@@ -4,6 +4,7 @@ import (
 	"context"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -22,10 +23,18 @@ import (
 
 const defaultFolderInheritanceStrategy = "org.jenkinsci.plugins.matrixauth.inheritance.InheritParentStrategy"
 
+// The values of a security block's "type": which plugin's authorization
+// matrix folder property holds the permissions.
+const (
+	folderSecurityTypeMatrixAuth = "matrix_auth"
+	folderSecurityTypeAzureAD    = "azure_ad"
+)
+
 // folderSecurityObjectType is the element type of the "security" set block. It
 // must match the block's nested attributes so the set can be (de)serialized.
 var folderSecurityObjectType = types.ObjectType{
 	AttrTypes: map[string]attr.Type{
+		"type":                 types.StringType,
 		"inheritance_strategy": types.StringType,
 		"permissions":          types.SetType{ElemType: types.StringType},
 	},
@@ -69,6 +78,7 @@ type folderResourceModel struct {
 }
 
 type folderSecurityBlockModel struct {
+	Type                types.String `tfsdk:"type"`
 	InheritanceStrategy types.String `tfsdk:"inheritance_strategy"`
 	Permissions         types.Set    `tfsdk:"permissions"`
 }
@@ -79,6 +89,7 @@ type folderResource struct {
 
 var _ resource.ResourceWithConfigure = &folderResource{}
 var _ resource.ResourceWithImportState = &folderResource{}
+var _ resource.ResourceWithModifyPlan = &folderResource{}
 
 func newFolderResource() resource.Resource {
 	return &folderResource{
@@ -205,10 +216,10 @@ func (r *folderResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 		},
 		Blocks: map[string]schema.Block{
 			"security": schema.SetNestedBlock{
-				MarkdownDescription: "The Jenkins project-based security configuration. At most one block may be specified.",
-				// config.xml holds a single AuthorizationMatrixProperty, and both
-				// securityFromModel and securityToSet are single-valued, so a
-				// second block would be written to neither Jenkins nor state —
+				MarkdownDescription: "The Jenkins project-based security configuration, held by the Matrix Authorization Strategy plugin or the Entra ID plugin. At most one block may be specified.",
+				// A folder is written with a single authorization matrix
+				// property, and securityFromModel is single-valued, so a second
+				// block would be written to neither Jenkins nor state —
 				// surfacing as "Provider produced inconsistent result after
 				// apply" once the folder had already been half-configured.
 				// Reject it while it is still a plan.
@@ -217,6 +228,20 @@ func (r *folderResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 				},
 				NestedObject: schema.NestedBlockObject{
 					Attributes: map[string]schema.Attribute{
+						// Not Computed with a Default: a second Default in this
+						// set's elements makes the framework lose the configured
+						// inheritance_strategy once the first one is applied, and
+						// state written before this attribute existed would plan
+						// a change without a refresh. An omitted type stays null
+						// and means matrix_auth.
+						"type": schema.StringAttribute{
+							Optional: true,
+							MarkdownDescription: "The plugin whose authorization matrix holds these permissions: `matrix_auth` for the Matrix Authorization Strategy plugin, or `azure_ad` for the Entra ID plugin's matrix, used when the controller's authorization is the Entra ID matrix. " +
+								"Omit it for `matrix_auth`. Terraform reads and changes a folder's Entra ID matrix only while a `security` block selects `azure_ad`.",
+							Validators: []validator.String{
+								stringvalidator.OneOf(folderSecurityTypeMatrixAuth, folderSecurityTypeAzureAD),
+							},
+						},
 						"inheritance_strategy": schema.StringAttribute{
 							Optional:            true,
 							Computed:            true,
@@ -226,7 +251,7 @@ func (r *folderResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 						"permissions": schema.SetAttribute{
 							Required:            true,
 							ElementType:         types.StringType,
-							MarkdownDescription: "The Jenkins permission assignments granting access to this folder, each `<permission>:<user-or-group>`. Duplicates are collapsed and ordering is neither significant nor preserved, so elements cannot be referenced by index.",
+							MarkdownDescription: "The Jenkins permission assignments granting access to this folder, each `<permission>:<user-or-group>` or `<USER|GROUP>:<permission>:<user-or-group>`. An Entra ID group is `Display Name (object-id)` or its object ID. Duplicates are collapsed and ordering is neither significant nor preserved, so elements cannot be referenced by index.",
 						},
 					},
 				},
@@ -257,7 +282,7 @@ func (r *folderResource) Create(ctx context.Context, req resource.CreateRequest,
 		Description: data.Description.ValueString(),
 		DisplayName: data.DisplayName.ValueString(),
 	}
-	f.Properties.Security = securityFromModel(ctx, data.Security, &resp.Diagnostics)
+	setSecurity(ctx, &f.Properties, data.Security, types.SetNull(folderSecurityObjectType), &resp.Diagnostics)
 	setPermittedKubernetesClouds(ctx, &f.Properties, data.PermittedKubernetesClouds, &resp.Diagnostics)
 	setPipelineLibraries(ctx, &f.Properties, data.PipelineLibraries, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
@@ -340,7 +365,9 @@ func (r *folderResource) Update(ctx context.Context, req resource.UpdateRequest,
 
 	f.Description = data.Description.ValueString()
 	f.DisplayName = data.DisplayName.ValueString()
-	f.Properties.Security = securityFromModel(ctx, data.Security, &resp.Diagnostics)
+	var priorSecurity types.Set
+	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("security"), &priorSecurity)...)
+	setSecurity(ctx, &f.Properties, data.Security, priorSecurity, &resp.Diagnostics)
 	var configuredClouds types.Set
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("permitted_kubernetes_clouds"), &configuredClouds)...)
 	if !configuredClouds.IsNull() {
@@ -430,7 +457,7 @@ func (r *folderResource) populate(ctx context.Context, data *folderResourceModel
 	data.Template = types.StringValue(config)
 	data.DisplayName = types.StringValue(f.DisplayName)
 	data.Description = types.StringValue(f.Description)
-	data.Security = securityToSet(ctx, f.Properties.Security, diags)
+	data.Security = securityPropertiesToSet(ctx, &f.Properties, data.Security, diags)
 	clouds := []string{}
 	if f.Properties.Kubernetes != nil {
 		clouds = append(clouds, f.Properties.Kubernetes.PermittedClouds...)
@@ -577,25 +604,34 @@ func setPermittedKubernetesClouds(ctx context.Context, properties *folderPropert
 	}
 }
 
-// securityFromModel converts the "security" set block into the internal
-// folderSecurity model used to render config.xml. It returns nil when no
-// security block is configured.
-func securityFromModel(ctx context.Context, set types.Set, diags *diag.Diagnostics) *folderSecurity {
+// securityType returns the type of a security block. A block stored before
+// the attribute existed has a null type and is a matrix_auth block.
+func securityType(value types.String) string {
+	if value.IsNull() || value.IsUnknown() || value.ValueString() == "" {
+		return folderSecurityTypeMatrixAuth
+	}
+	return value.ValueString()
+}
+
+// securityFromModel converts the "security" set block into its type and the
+// internal folderSecurity model used to render config.xml. It returns an empty
+// type and nil when no security block is configured.
+func securityFromModel(ctx context.Context, set types.Set, diags *diag.Diagnostics) (string, *folderSecurity) {
 	if set.IsNull() || set.IsUnknown() || len(set.Elements()) == 0 {
-		return nil
+		return "", nil
 	}
 
 	var blocks []folderSecurityBlockModel
 	diags.Append(set.ElementsAs(ctx, &blocks, false)...)
 	if diags.HasError() || len(blocks) == 0 {
-		return nil
+		return "", nil
 	}
 
 	b := blocks[0]
 	permissions := []string{}
 	diags.Append(b.Permissions.ElementsAs(ctx, &permissions, false)...)
 	if diags.HasError() {
-		return nil
+		return "", nil
 	}
 
 	// The schema Default normally fills this in, but fall back to the default
@@ -605,20 +641,108 @@ func securityFromModel(ctx context.Context, set types.Set, diags *diag.Diagnosti
 		strategy = defaultFolderInheritanceStrategy
 	}
 
-	return &folderSecurity{
+	return securityType(b.Type), &folderSecurity{
 		InheritanceStrategy: folderPermissionInheritanceStrategy{Class: strategy},
 		Permission:          permissions,
 	}
 }
 
-// securityToSet converts an internal folderSecurity model into the "security"
-// set block. A nil model yields an empty set, matching a folder with no
-// project-based security configured.
-func securityToSet(ctx context.Context, sec *folderSecurity, diags *diag.Diagnostics) types.Set {
-	if sec == nil {
-		return types.SetValueMust(folderSecurityObjectType, []attr.Value{})
+// securityBlocks returns the blocks of a "security" set, or none when the set
+// is null or unknown.
+func securityBlocks(ctx context.Context, set types.Set, diags *diag.Diagnostics) []folderSecurityBlockModel {
+	if set.IsNull() || set.IsUnknown() {
+		return nil
+	}
+	var blocks []folderSecurityBlockModel
+	diags.Append(set.ElementsAs(ctx, &blocks, false)...)
+	return blocks
+}
+
+// securityManagesAzureAD reports whether a "security" set has a block that
+// selects the Entra ID matrix.
+func securityManagesAzureAD(ctx context.Context, set types.Set, diags *diag.Diagnostics) bool {
+	for _, b := range securityBlocks(ctx, set, diags) {
+		if securityType(b.Type) == folderSecurityTypeAzureAD {
+			return true
+		}
+	}
+	return false
+}
+
+// matrixAuthType returns the type to report for the Matrix Authorization
+// Strategy property: "matrix_auth" when prior spells it out, null otherwise.
+// The attribute is not computed, so an omitted type has to stay null.
+func matrixAuthType(ctx context.Context, prior types.Set, diags *diag.Diagnostics) types.String {
+	for _, b := range securityBlocks(ctx, prior, diags) {
+		if !b.Type.IsNull() && !b.Type.IsUnknown() && b.Type.ValueString() == folderSecurityTypeMatrixAuth {
+			return b.Type
+		}
+	}
+	return types.StringNull()
+}
+
+// setSecurity writes the planned "security" block into the folder properties.
+//
+// The Matrix Authorization Strategy property always follows the block, as it
+// did before the block had a type: it is removed when no block is configured
+// or the block selects azure_ad.
+//
+// The Entra ID matrix is written only when the block selects azure_ad, and
+// removed only when prior (the state before this change, null on create)
+// selected it. A folder whose Entra ID permissions are managed in Jenkins
+// therefore keeps them when its configuration has no azure_ad block.
+func setSecurity(ctx context.Context, properties *folderProperties, planned, prior types.Set, diags *diag.Diagnostics) {
+	kind, security := securityFromModel(ctx, planned, diags)
+	if diags.HasError() {
+		return
 	}
 
+	var err error
+	switch {
+	case kind == folderSecurityTypeAzureAD:
+		properties.Security = nil
+		err = properties.setAzureADSecurity(security)
+	case securityManagesAzureAD(ctx, prior, diags):
+		properties.Security = security
+		err = properties.setAzureADSecurity(nil)
+	default:
+		properties.Security = security
+	}
+	if err != nil {
+		diags.AddError("Unable to Render Folder Configuration", err.Error())
+	}
+}
+
+// securityPropertiesToSet reports the folder's security properties as the
+// "security" set block.
+//
+// The Matrix Authorization Strategy property is always reported. The Entra ID
+// matrix is reported only when prior (the planned or previously stored set)
+// selects azure_ad. Terraform does not manage it otherwise, and reporting it
+// would plan its removal from every folder whose permissions are kept in
+// Jenkins, including those created before the block had a type.
+func securityPropertiesToSet(ctx context.Context, properties *folderProperties, prior types.Set, diags *diag.Diagnostics) types.Set {
+	blocks := []folderSecurityBlockModel{}
+	if properties.Security != nil {
+		blocks = append(blocks, securityBlock(ctx, matrixAuthType(ctx, prior, diags), properties.Security, diags))
+	}
+	if securityManagesAzureAD(ctx, prior, diags) {
+		azureAD, err := properties.azureADSecurity()
+		if err != nil {
+			diags.AddError("Unable to Parse Folder Configuration", err.Error())
+		} else if azureAD != nil {
+			blocks = append(blocks, securityBlock(ctx, types.StringValue(folderSecurityTypeAzureAD), azureAD, diags))
+		}
+	}
+
+	set, d := types.SetValueFrom(ctx, folderSecurityObjectType, blocks)
+	diags.Append(d...)
+	return set
+}
+
+// securityBlock converts an internal folderSecurity model into one "security"
+// block of the given type.
+func securityBlock(ctx context.Context, kind types.String, sec *folderSecurity, diags *diag.Diagnostics) folderSecurityBlockModel {
 	// sec.Permission comes straight from Jenkins' config.xml, which the
 	// provider does not control: it may be a nil slice (encoding/xml leaves it
 	// nil when zero <permission> elements were persisted) or contain repeated
@@ -641,12 +765,97 @@ func securityToSet(ctx context.Context, sec *folderSecurity, diags *diag.Diagnos
 	permissions, d := types.SetValueFrom(ctx, types.StringType, perms)
 	diags.Append(d...)
 
-	set, d := types.SetValueFrom(ctx, folderSecurityObjectType, []folderSecurityBlockModel{
-		{
-			InheritanceStrategy: types.StringValue(sec.InheritanceStrategy.Class),
-			Permissions:         permissions,
-		},
-	})
-	diags.Append(d...)
-	return set
+	return folderSecurityBlockModel{
+		Type:                kind,
+		InheritanceStrategy: types.StringValue(sec.InheritanceStrategy.Class),
+		Permissions:         permissions,
+	}
+}
+
+// ModifyPlan warns when a plan starts managing a folder's Entra ID matrix.
+// Terraform does not read the matrix before a security block selects
+// azure_ad, so the plan shows the configured permissions as added without the
+// ones Jenkins holds; applying it replaces those, which can remove access the
+// configuration does not mention. The warning lists what would be removed.
+func (r *folderResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() || r.client == nil {
+		return
+	}
+
+	var planned, prior types.Set
+	var name, folderName types.String
+	var diags diag.Diagnostics
+	diags.Append(req.Plan.GetAttribute(ctx, path.Root("security"), &planned)...)
+	diags.Append(req.State.GetAttribute(ctx, path.Root("security"), &prior)...)
+	diags.Append(req.State.GetAttribute(ctx, path.Root("name"), &name)...)
+	diags.Append(req.State.GetAttribute(ctx, path.Root("folder"), &folderName)...)
+	if diags.HasError() || !securityManagesAzureAD(ctx, planned, &diags) || securityManagesAzureAD(ctx, prior, &diags) {
+		return
+	}
+
+	blocks := securityBlocks(ctx, planned, &diags)
+	if diags.HasError() || len(blocks) == 0 || blocks[0].Permissions.IsUnknown() || blocks[0].InheritanceStrategy.IsUnknown() {
+		return
+	}
+	_, want := securityFromModel(ctx, planned, &diags)
+	if diags.HasError() || want == nil {
+		return
+	}
+
+	current, err := r.currentAzureADSecurity(ctx, name.ValueString(), folderName.ValueString())
+	if err != nil {
+		tflog.Debug(ctx, "could not read the folder's Entra ID matrix to compare with the plan", map[string]interface{}{"error": err.Error()})
+		return
+	}
+	if current == nil {
+		return
+	}
+
+	wanted := make(map[string]struct{}, len(want.Permission))
+	for _, p := range want.Permission {
+		wanted[p] = struct{}{}
+	}
+	var removed []string
+	for _, p := range current.Permission {
+		if _, ok := wanted[p]; !ok {
+			removed = append(removed, p)
+		}
+	}
+	slices.Sort(removed)
+	removed = slices.Compact(removed)
+
+	var changes []string
+	if current.InheritanceStrategy.Class != want.InheritanceStrategy.Class {
+		changes = append(changes, "The inheritance strategy changes from "+current.InheritanceStrategy.Class+" to "+want.InheritanceStrategy.Class+".")
+	}
+	if len(removed) > 0 {
+		changes = append(changes, "These permissions are removed:\n  "+strings.Join(removed, "\n  "))
+	}
+	if len(changes) == 0 {
+		return
+	}
+
+	resp.Diagnostics.AddAttributeWarning(
+		path.Root("security"),
+		"Existing Entra ID Folder Permissions Will Be Replaced",
+		"The folder "+name.ValueString()+" already has an Entra ID authorization matrix that Terraform has not managed. "+
+			"Applying this plan replaces it with the configured permissions.\n\n"+strings.Join(changes, "\n\n"),
+	)
+}
+
+// currentAzureADSecurity reads the Entra ID matrix Jenkins holds for a folder.
+func (r *folderResource) currentAzureADSecurity(ctx context.Context, name, folderName string) (*folderSecurity, error) {
+	job, err := r.client.GetJob(ctx, name, extractFolders(folderName)...)
+	if err != nil {
+		return nil, err
+	}
+	config, err := job.GetConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	f, err := parseFolder(config)
+	if err != nil {
+		return nil, err
+	}
+	return f.Properties.azureADSecurity()
 }

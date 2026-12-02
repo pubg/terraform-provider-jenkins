@@ -14,7 +14,13 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
-// TestSecurityRoundtrip exercises the securityToSet/securityFromModel pair that
+// matrixSecurityToSet reports a folder holding only the Matrix Authorization
+// Strategy property sec as the "security" set block.
+func matrixSecurityToSet(ctx context.Context, sec *folderSecurity, diags *diag.Diagnostics) types.Set {
+	return securityPropertiesToSet(ctx, &folderProperties{Security: sec}, types.SetNull(folderSecurityObjectType), diags)
+}
+
+// TestSecurityRoundtrip exercises the securityPropertiesToSet/securityFromModel pair that
 // replaces the SDKv2 flatten/expand helpers: a folderSecurity converted into the
 // "security" set block and back must be unchanged.
 func TestSecurityRoundtrip(t *testing.T) {
@@ -71,7 +77,7 @@ func TestSecurityRoundtrip(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var diags diag.Diagnostics
-			set := securityToSet(ctx, tt.in, &diags)
+			set := matrixSecurityToSet(ctx, tt.in, &diags)
 			if diags.HasError() {
 				t.Fatalf("securityToSet: %v", diags)
 			}
@@ -94,7 +100,7 @@ func TestSecurityRoundtrip(t *testing.T) {
 				}
 			}
 
-			got := securityFromModel(ctx, set, &diags)
+			_, got := securityFromModel(ctx, set, &diags)
 			if diags.HasError() {
 				t.Fatalf("securityFromModel: %v", diags)
 			}
@@ -157,8 +163,8 @@ func TestSecurityPermissionsOrderIndependent(t *testing.T) {
 	}
 
 	var diags diag.Diagnostics
-	planned := securityToSet(ctx, configured, &diags)
-	actual := securityToSet(ctx, returnedByJenkins, &diags)
+	planned := matrixSecurityToSet(ctx, configured, &diags)
+	actual := matrixSecurityToSet(ctx, returnedByJenkins, &diags)
 	if diags.HasError() {
 		t.Fatalf("securityToSet: %v", diags)
 	}
@@ -186,12 +192,12 @@ func TestSecurityPermissionsDeduplicates(t *testing.T) {
 	}
 
 	var diags diag.Diagnostics
-	set := securityToSet(ctx, sec, &diags)
+	set := matrixSecurityToSet(ctx, sec, &diags)
 	if diags.HasError() {
 		t.Fatalf("securityToSet: %v", diags)
 	}
 
-	got := securityFromModel(ctx, set, &diags)
+	_, got := securityFromModel(ctx, set, &diags)
 	if diags.HasError() {
 		t.Fatalf("securityFromModel: %v", diags)
 	}
@@ -302,13 +308,25 @@ func TestFolderPopulateReportsServerSecurity(t *testing.T) {
 // folderSecurityObjectType.
 func folderSecurityBlockValue(t *testing.T, strategy string, permissions ...string) attr.Value {
 	t.Helper()
+	return folderTypedSecurityBlockValue(t, "", strategy, permissions...)
+}
+
+// folderTypedSecurityBlockValue builds one "security" block object of the
+// given type; an empty kind is an omitted type.
+func folderTypedSecurityBlockValue(t *testing.T, kind, strategy string, permissions ...string) attr.Value {
+	t.Helper()
 
 	perms, d := types.SetValueFrom(context.Background(), types.StringType, permissions)
 	if d.HasError() {
 		t.Fatalf("building permissions set: %v", d)
 	}
 
+	typeValue := types.StringNull()
+	if kind != "" {
+		typeValue = types.StringValue(kind)
+	}
 	obj, d := types.ObjectValue(folderSecurityObjectType.AttrTypes, map[string]attr.Value{
+		"type":                 typeValue,
 		"inheritance_strategy": types.StringValue(strategy),
 		"permissions":          perms,
 	})
