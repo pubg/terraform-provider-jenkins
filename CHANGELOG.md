@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.10.0](https://github.com/pubg/terraform-provider-jenkins/compare/v1.9.0...v1.10.0) (2026-12-02)
+
+### Features
+
+* Manage a folder's permissions in the Entra ID plugin's authorization matrix, which Jenkins checks when the controller's authorization is the Entra ID matrix, with `type = "azure_ad"` on the `jenkins_folder` `security` block. An omitted `type` keeps writing the Matrix Authorization Strategy property. The provider reads and changes the Entra ID matrix only while a block selects `azure_ad`, so folders whose Entra ID permissions are kept in Jenkins plan no change, and the first plan that adopts an existing matrix warns and lists the entries it would remove. ([#23](https://github.com/pubg/terraform-provider-jenkins/pull/23))
+* Manage the usage guides the `jenkins-mcp` plugin serves to MCP clients with `jenkins_mcp_guide`. A guide named like a bundled one overrides it, and destroying the resource restores the bundled guide. ([#23](https://github.com/pubg/terraform-provider-jenkins/pull/23))
+
 ## [1.9.0](https://github.com/pubg/terraform-provider-jenkins/compare/v1.8.1...v1.9.0) (2026-11-28)
 
 ### Features
