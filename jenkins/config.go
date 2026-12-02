@@ -101,6 +101,13 @@ type frameworkClient interface {
 	// as YAML. Both require the configuration-as-code plugin.
 	ApplyCASC(ctx context.Context, yamlDoc string) error
 	ExportCASC(ctx context.Context) (string, error)
+
+	// MCP guide operations back the jenkins_mcp_guide resource through the
+	// jenkins-mcp plugin's guide REST API. GetMCPGuide returns nil when
+	// Jenkins has no guide of that name.
+	GetMCPGuide(ctx context.Context, name string) (*mcpGuide, error)
+	PutMCPGuide(ctx context.Context, name string, guide mcpGuideInput) error
+	DeleteMCPGuide(ctx context.Context, name string) error
 }
 
 // Ensure the concrete adapter satisfies the framework client surface.
