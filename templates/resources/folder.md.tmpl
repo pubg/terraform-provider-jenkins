@@ -24,7 +24,7 @@ description: |-
 
 ## Project-based security
 
-~> The `security` block may need the [Matrix Authorization Strategy Plugin](https://plugins.jenkins.io/matrix-auth/) installed and enabled in the system's Global Security settings in order to function properly.
+~> The `security` block may need the [Matrix Authorization Strategy Plugin](https://plugins.jenkins.io/matrix-auth/) installed and enabled in the system's Global Security settings in order to function properly. A block with `type = "azure_ad"` needs the [Entra ID Plugin](https://plugins.jenkins.io/azure-ad/) instead.
 
 ~> `permissions` was a list before **v1.2.2** and is a set from v1.2.2 onward. Existing `permissions = [...]` configuration keeps working unchanged, but expressions that index into the attribute do not — see [Upgrading to v1.2.2](../guides/upgrading-to-1.2.2).
 
@@ -41,6 +41,33 @@ security {
   ]
 }
 ```
+
+### Entra ID authorization matrix
+
+When the controller's authorization is the [Entra ID plugin](https://plugins.jenkins.io/azure-ad/)'s matrix (`azureAdMatrix` in JCasC), Jenkins checks folder permissions in the plugin's own folder property and ignores the Matrix Authorization Strategy property. Set `type = "azure_ad"` to manage that property:
+
+```hcl
+resource "jenkins_folder" "team" {
+  name = "platform-team"
+
+  security {
+    type = "azure_ad"
+    permissions = [
+      "GROUP:hudson.model.Item.Read:Platform Team (3f2c1a90-6b7d-4e1f-a2c3-9d8e7f6a5b41)",
+      "GROUP:hudson.model.Item.Build:Platform Team (3f2c1a90-6b7d-4e1f-a2c3-9d8e7f6a5b41)",
+      "GROUP:hudson.model.Item.Read:9a1b6c0e-2f6d-4f1a-9c51-3f1e2c7d8b90",
+    ]
+  }
+}
+```
+
+Write an Entra ID group as `Display Name (object-id)`, as Jenkins stores a group picked in the UI, or as its object ID. The plugin matches groups by object ID, so a group renamed in Entra ID keeps its permissions.
+
+Terraform reads and changes a folder's Entra ID matrix only while its `security` block selects `azure_ad`:
+
+- Without such a block, the folder keeps the Entra ID permissions set in Jenkins. Upgrading the provider, or importing a folder, does not plan their removal.
+- The first plan that adds the block shows the configured permissions as added, but not the ones Jenkins holds. Applying it replaces those, so the plan warns and lists the entries it would remove.
+- Removing the block, or changing `type` to `matrix_auth`, removes the Entra ID matrix Terraform managed.
 
 ## Kubernetes Cloud access
 

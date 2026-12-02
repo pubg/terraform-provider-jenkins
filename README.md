@@ -78,6 +78,7 @@ OpenTofu requires a separate provider listing in its registry. Until that listin
 | [`jenkins_job`](https://registry.terraform.io/providers/pubg/jenkins/latest/docs/resources/job) | Job / pipeline | — |
 | [`jenkins_view`](https://registry.terraform.io/providers/pubg/jenkins/latest/docs/resources/view) | View | — |
 | [`jenkins_config_file`](docs/resources/config_file.md) | Global or folder-scoped managed file with selectable file type | [Config File Provider](https://plugins.jenkins.io/config-file-provider/) |
+| [`jenkins_mcp_guide`](docs/resources/mcp_guide.md) | Usage guide served by the Jenkins MCP server | `jenkins-mcp` |
 | [`jenkins_credential_aws`](https://registry.terraform.io/providers/pubg/jenkins/latest/docs/resources/credential_aws) | AWS credentials | [AWS Credentials](https://plugins.jenkins.io/aws-credentials) |
 | [`jenkins_credential_azure_service_principal`](https://registry.terraform.io/providers/pubg/jenkins/latest/docs/resources/credential_azure_service_principal) | Azure Service Principal | [Azure Credentials](https://plugins.jenkins.io/azure-credentials) |
 | [`jenkins_credential_github_app`](https://registry.terraform.io/providers/pubg/jenkins/latest/docs/resources/credential_github_app) | GitHub App | [GitHub Branch Source](https://plugins.jenkins.io/github-branch-source) |

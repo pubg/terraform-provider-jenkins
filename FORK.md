@@ -39,6 +39,7 @@ Terraform provider 주소는 `registry.terraform.io/pubg/jenkins`이고, Go modu
 - PUBG 저장소 전용 릴리스 조건과 provider 배포 주소
 - Codecov 대상 repository를 나타내는 `${{ github.repository }}` 값
 - `jenkins_config_file` 리소스와 Config File Provider 테스트 환경
+- `jenkins_mcp_guide` 리소스. 대상 `jenkins-mcp` 플러그인은 Jenkins update center에 없으므로 인수 테스트는 플러그인이 없으면 건너뜁니다.
 
 ## Branch 보호
 

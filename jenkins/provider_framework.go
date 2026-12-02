@@ -243,5 +243,6 @@ func (p *JenkinsProvider) Resources(ctx context.Context) []func() resource.Resou
 		newUserResource,
 		newConfigFileResource,
 		newConfigurationAsCodeResource,
+		newMCPGuideResource,
 	}
 }

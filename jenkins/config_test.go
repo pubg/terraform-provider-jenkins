@@ -44,6 +44,30 @@ type mockJenkinsClient struct {
 	mockDeleteConfigFile  func(ctx context.Context, id, folder string) error
 	mockApplyCASC         func(ctx context.Context, yamlDoc string) error
 	mockExportCASC        func(ctx context.Context) (string, error)
+	mockGetMCPGuide       func(ctx context.Context, name string) (*mcpGuide, error)
+	mockPutMCPGuide       func(ctx context.Context, name string, guide mcpGuideInput) error
+	mockDeleteMCPGuide    func(ctx context.Context, name string) error
+}
+
+func (m *mockJenkinsClient) GetMCPGuide(ctx context.Context, name string) (*mcpGuide, error) {
+	if m.mockGetMCPGuide == nil {
+		return nil, nil
+	}
+	return m.mockGetMCPGuide(ctx, name)
+}
+
+func (m *mockJenkinsClient) PutMCPGuide(ctx context.Context, name string, guide mcpGuideInput) error {
+	if m.mockPutMCPGuide == nil {
+		return nil
+	}
+	return m.mockPutMCPGuide(ctx, name, guide)
+}
+
+func (m *mockJenkinsClient) DeleteMCPGuide(ctx context.Context, name string) error {
+	if m.mockDeleteMCPGuide == nil {
+		return nil
+	}
+	return m.mockDeleteMCPGuide(ctx, name)
 }
 
 func (m *mockJenkinsClient) SaveConfigFile(ctx context.Context, config managedConfigFile) error {

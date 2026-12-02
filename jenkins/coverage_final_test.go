@@ -113,6 +113,7 @@ func TestCovG_FolderWithSecurity(t *testing.T) {
 	s := sr.Schema
 
 	secObj := types.ObjectValueMust(folderSecurityObjectType.AttrTypes, map[string]attr.Value{
+		"type":                 types.StringNull(),
 		"inheritance_strategy": types.StringValue("org.jenkinsci.plugins.matrixauth.inheritance.InheritParentStrategy"),
 		"permissions":          types.SetValueMust(types.StringType, []attr.Value{types.StringValue("hudson.model.Item.Read:alice")}),
 	})

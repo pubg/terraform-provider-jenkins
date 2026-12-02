@@ -41,7 +41,7 @@ resource "jenkins_folder" "squad" {
 - `folder` (String) The folder namespace to create this folder in. Nested folders are separated with `/`, e.g. `parent/child`. Cannot be changed after creation, and every parent folder must already exist.
 - `permitted_kubernetes_clouds` (Set of String) Usage-restricted Kubernetes Clouds granted directly to this folder. Omit to preserve the existing grants, or set to an empty set to remove them. Jenkins also grants any Clouds inherited from parent folders.
 - `pipeline_libraries` (Attributes List) Pipeline libraries configured directly on this folder, each retrieved from a Git repository. Omit to leave the folder's libraries unmanaged, or set to an empty list to remove them. Pipelines in this folder and its descendants can load these libraries; they run in the Groovy sandbox. (see [below for nested schema](#nestedatt--pipeline_libraries))
-- `security` (Block Set) The Jenkins project-based security configuration. At most one block may be specified. (see [below for nested schema](#nestedblock--security))
+- `security` (Block Set) The Jenkins project-based security configuration, held by the Matrix Authorization Strategy plugin or the Entra ID plugin. At most one block may be specified. (see [below for nested schema](#nestedblock--security))
 
 ### Read-Only
 
@@ -70,15 +70,16 @@ Optional:
 
 Required:
 
-- `permissions` (Set of String) The Jenkins permission assignments granting access to this folder, each `<permission>:<user-or-group>`. Duplicates are collapsed and ordering is neither significant nor preserved, so elements cannot be referenced by index.
+- `permissions` (Set of String) The Jenkins permission assignments granting access to this folder, each `<permission>:<user-or-group>` or `<USER|GROUP>:<permission>:<user-or-group>`. An Entra ID group is `Display Name (object-id)` or its object ID. Duplicates are collapsed and ordering is neither significant nor preserved, so elements cannot be referenced by index.
 
 Optional:
 
 - `inheritance_strategy` (String) The strategy for applying these permission sets to permissions inherited from parent folders and the global configuration. Defaults to `org.jenkinsci.plugins.matrixauth.inheritance.InheritParentStrategy`.
+- `type` (String) The plugin whose authorization matrix holds these permissions: `matrix_auth` for the Matrix Authorization Strategy plugin, or `azure_ad` for the Entra ID plugin's matrix, used when the controller's authorization is the Entra ID matrix. Omit it for `matrix_auth`. Terraform reads and changes a folder's Entra ID matrix only while a `security` block selects `azure_ad`.
 
 ## Project-based security
 
-~> The `security` block may need the [Matrix Authorization Strategy Plugin](https://plugins.jenkins.io/matrix-auth/) installed and enabled in the system's Global Security settings in order to function properly.
+~> The `security` block may need the [Matrix Authorization Strategy Plugin](https://plugins.jenkins.io/matrix-auth/) installed and enabled in the system's Global Security settings in order to function properly. A block with `type = "azure_ad"` needs the [Entra ID Plugin](https://plugins.jenkins.io/azure-ad/) instead.
 
 ~> `permissions` was a list before **v1.2.2** and is a set from v1.2.2 onward. Existing `permissions = [...]` configuration keeps working unchanged, but expressions that index into the attribute do not — see [Upgrading to v1.2.2](../guides/upgrading-to-1.2.2).
 
@@ -95,6 +96,33 @@ security {
   ]
 }
 ```
+
+### Entra ID authorization matrix
+
+When the controller's authorization is the [Entra ID plugin](https://plugins.jenkins.io/azure-ad/)'s matrix (`azureAdMatrix` in JCasC), Jenkins checks folder permissions in the plugin's own folder property and ignores the Matrix Authorization Strategy property. Set `type = "azure_ad"` to manage that property:
+
+```hcl
+resource "jenkins_folder" "team" {
+  name = "platform-team"
+
+  security {
+    type = "azure_ad"
+    permissions = [
+      "GROUP:hudson.model.Item.Read:Platform Team (3f2c1a90-6b7d-4e1f-a2c3-9d8e7f6a5b41)",
+      "GROUP:hudson.model.Item.Build:Platform Team (3f2c1a90-6b7d-4e1f-a2c3-9d8e7f6a5b41)",
+      "GROUP:hudson.model.Item.Read:9a1b6c0e-2f6d-4f1a-9c51-3f1e2c7d8b90",
+    ]
+  }
+}
+```
+
+Write an Entra ID group as `Display Name (object-id)`, as Jenkins stores a group picked in the UI, or as its object ID. The plugin matches groups by object ID, so a group renamed in Entra ID keeps its permissions.
+
+Terraform reads and changes a folder's Entra ID matrix only while its `security` block selects `azure_ad`:
+
+- Without such a block, the folder keeps the Entra ID permissions set in Jenkins. Upgrading the provider, or importing a folder, does not plan their removal.
+- The first plan that adds the block shows the configured permissions as added, but not the ones Jenkins holds. Applying it replaces those, so the plan warns and lists the entries it would remove.
+- Removing the block, or changing `type` to `matrix_auth`, removes the Entra ID matrix Terraform managed.
 
 ## Kubernetes Cloud access
 
