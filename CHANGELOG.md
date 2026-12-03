@@ -1,2 +1,2 @@
 ## Changelog   
-* fix: [PDO-1466] jenkins_mcp_guide가 jenkins-mcp 1.3.0의 /mcp-tools/guides 경로를 쓰도록 변경 (!3)
+* feat: [PDO-1466] jenkins_kubernetes_cloud에 고아 Pod를 지우는 garbage_collection 설정 추가 (!5)

@@ -20,6 +20,8 @@ resource "jenkins_kubernetes_cloud" "project" {
   jenkins_url      = "https://jenkins.example.com/"
   usage_restricted = true
   websocket        = true
+
+  garbage_collection = {}
 }
 
 resource "jenkins_folder" "project" {
@@ -40,6 +42,7 @@ resource "jenkins_folder" "project" {
 - `agent_registry` (String) Registry prefix for the default Jenkins agent image.
 - `container_cap` (String) Maximum agent count as a positive integer string. Omit for the plugin default.
 - `credentials_id` (String) Jenkins credential ID used to connect to Kubernetes.
+- `garbage_collection` (Attributes) Garbage collection of orphan agent Pods. When set, Jenkins periodically deletes agent Pods of this Cloud that it has not touched for `timeout` seconds. Omit to disable garbage collection. (see [below for nested schema](#nestedatt--garbage_collection))
 - `jenkins_url` (String) URL agents use to connect to the controller.
 - `namespace` (String) Default Kubernetes namespace for agent Pods.
 - `server_certificate` (String) PEM certificate for the Kubernetes API server.
@@ -50,3 +53,11 @@ resource "jenkins_folder" "project" {
 ### Read-Only
 
 - `id` (String) Jenkins configuration object identifier.
+
+<a id="nestedatt--garbage_collection"></a>
+### Nested Schema for `garbage_collection`
+
+Optional:
+
+- `namespaces` (Set of String) Namespaces to check in addition to the Cloud namespace. Defaults to none.
+- `timeout` (Number) Seconds an agent Pod can go untouched before it is deleted. At least 120, the minimum Jenkins accepts. Defaults to 300.
