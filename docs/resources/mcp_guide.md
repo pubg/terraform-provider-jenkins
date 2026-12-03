@@ -4,14 +4,14 @@ page_title: "jenkins_mcp_guide Resource - jenkins"
 subcategory: ""
 description: |-
   Manages a usage guide of the jenkins-mcp plugin, which serves Jenkins as an MCP server. The server sends the instructions guide to MCP clients as its instructions and lists the other guides, which clients read as resources (jenkins-mcp://guides/<name>), prompts or with the guide_read tool.
-  A guide whose name matches one that ships with the plugin overrides it; destroying the resource brings the bundled guide back. Changing guides requires the MCP/ManageGuides permission and Basic authentication, which the provider's username and password supply. Import a guide by its name.
+  A guide whose name matches one that ships with the plugin overrides it; destroying the resource brings the bundled guide back. Requires jenkins-mcp 1.3.0 or later, which serves the guide REST API under /mcp-tools/guides. Changing guides requires the MCP/ManageGuides permission and Basic authentication, which the provider's username and password supply. Import a guide by its name.
 ---
 
 # jenkins_mcp_guide (Resource)
 
 Manages a usage guide of the `jenkins-mcp` plugin, which serves Jenkins as an MCP server. The server sends the `instructions` guide to MCP clients as its instructions and lists the other guides, which clients read as resources (`jenkins-mcp://guides/<name>`), prompts or with the `guide_read` tool.
 
-A guide whose name matches one that ships with the plugin overrides it; destroying the resource brings the bundled guide back. Changing guides requires the `MCP/ManageGuides` permission and Basic authentication, which the provider's `username` and `password` supply. Import a guide by its name.
+A guide whose name matches one that ships with the plugin overrides it; destroying the resource brings the bundled guide back. Requires `jenkins-mcp` 1.3.0 or later, which serves the guide REST API under `/mcp-tools/guides`. Changing guides requires the `MCP/ManageGuides` permission and Basic authentication, which the provider's `username` and `password` supply. Import a guide by its name.
 
 ## Example Usage
 
