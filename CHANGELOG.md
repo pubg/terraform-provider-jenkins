@@ -1,2 +1,2 @@
 ## Changelog   
-* feat: [PDO-1466] jenkins_kubernetes_cloud에 고아 Pod를 지우는 garbage_collection 설정 추가 (!5)
+* fix: Jenkins 자격 증명 설명의 한글 깨짐 수정 (!6)
